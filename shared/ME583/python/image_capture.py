@@ -20,7 +20,7 @@ import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Image
 from geometry_msgs.msg import Pose
-from tf_transformations import quaternion_from_euler
+from ME583_Helpers_F25 import display_available, quaternion_from_rpy
 from cv_bridge import CvBridge
 import cv2
 
@@ -97,7 +97,7 @@ def build_pose_from_args(args) -> Pose:
     roll = float(args.roll)
     pitch = float(args.pitch)
     yaw = float(args.yaw)
-    q = quaternion_from_euler(roll, pitch, yaw)
+    q = quaternion_from_rpy(roll, pitch, yaw)
     p.orientation.x = q[0]
     p.orientation.y = q[1]
     p.orientation.z = q[2]
@@ -134,7 +134,8 @@ def main(argv=None):
     finally:
         # Clean shutdown
         try:
-            cv2.destroyAllWindows()
+            if display_available():
+                cv2.destroyAllWindows()
         except Exception:
             pass
         try:

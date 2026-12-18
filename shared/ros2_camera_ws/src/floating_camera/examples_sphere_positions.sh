@@ -26,19 +26,19 @@ echo "=== Launch with default positions + larger spheres ==="
 echo 'ros2 launch floating_camera camera_world.launch.py sphere_radius:=0.1'
 echo ""
 
-# 6. Custom camera position (moved back to view scene better)
-echo "=== Launch with camera moved back to z=5 to view scene ==="
-echo 'ros2 launch floating_camera camera_world.launch.py camera_initial_pose:="[0.0, 0.0, 5.0, 0.0, 0.0, 0.0]"'
+# 6. Custom camera position (moved back to z=-5 to view scene better)
+echo "=== Launch with camera moved back to z=-5 to view scene ==="
+echo 'ros2 launch floating_camera camera_world.launch.py camera_initial_pose:="[0.0, 0.0, -5.0, 0.0, 0.0, 0.0, 1.0]"'
 echo ""
 
-# 7. Rotate camera (pitch down 45 degrees)
-echo "=== Launch with camera pitched down 45° (0.785 rad) ==="
-echo 'ros2 launch floating_camera camera_world.launch.py camera_initial_pose:="[0.0, 0.0, 5.0, 0.0, 0.785, 0.0]"'
+# 7. Rotate camera (pitch down 45 degrees: 0.785 rad about the optical Y-axis)
+echo "=== Launch with camera rotated 0.785 rad about its Y axis ==="
+echo 'ros2 launch floating_camera camera_world.launch.py camera_initial_pose:="[0.0, 0.0, 0.0, 0.785, 0.0, 1.0, 0.0]"'
 echo ""
 
-# 8. Rotate camera to look left (yaw 90 degrees)
-echo "=== Launch with camera rotated left 90° (1.57 rad) ==="
-echo 'ros2 launch floating_camera camera_world.launch.py camera_initial_pose:="[0.0, 0.0, 0.0, 0.0, 0.0, 1.57]"'
+# 8. Rotate camera 90 degrees about its optical (Z) axis
+echo "=== Launch with camera rolled 90 degrees (1.57 rad) about the optical axis ==="
+echo 'ros2 launch floating_camera camera_world.launch.py camera_initial_pose:="[0.0, 0.0, 0.0, 1.57, 0.0, 0.0, 1.0]"'
 echo ""
 
 # 9. Custom Gazebo GUI camera position (viewport behind the scene)
@@ -54,4 +54,9 @@ echo ""
 # 11. GUI camera from the side
 echo "=== Launch with GUI camera to the side ==="
 echo 'ros2 launch floating_camera camera_world.launch.py gui_camera_x:=0.0 gui_camera_y:=-8.0 gui_camera_yaw:=1.57'
+echo ""
+
+# 12. No Gazebo window (server only, e.g. over SSH or for automated tests)
+echo "=== Launch without the Gazebo GUI ==="
+echo 'ros2 launch floating_camera camera_world.launch.py headless:=true'
 echo ""

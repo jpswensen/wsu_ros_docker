@@ -1,0 +1,22 @@
+# Default sphere positions for RGBD camera testing
+# Format: list of [x, y, z] world coordinates
+# These positions are designed to be visible in front of the camera
+# and at various depths for depth sensing testing
+sphere_positions:
+  # Close range spheres (1-2m)
+  - [1.5, -0.3, 0.0]
+  - [1.8, 0.3, 0.2]
+  - [2.0, 0.0, -0.2]
+  
+  # Mid range spheres (3-4m)
+  - [3.0, -0.5, 0.0]
+  - [3.5, 0.5, 0.3]
+  - [4.0, 0.0, -0.3]
+  - [3.2, -0.2, 0.4]
+  
+  # Far range spheres (5-7m)
+  - [5.0, -0.8, 0.0]
+  - [6.0, 0.8, 0.5]
+  - [7.0, 0.0, -0.5]
+  - [5.5, 0.4, 0.2]
+  - [6.5, -0.6, -0.2]

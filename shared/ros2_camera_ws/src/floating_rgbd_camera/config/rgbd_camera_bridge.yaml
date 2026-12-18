@@ -1,0 +1,40 @@
+# ros_gz_bridge configuration for the floating RGBD camera (Gazebo -> ROS).
+# The /world/<name>/set_pose service bridge is added by the launch file.
+# The point cloud is bridged as depth/points_raw (Gazebo sensor axes: X
+# forward, Y left, Z up) and republished by depth_points_optical.py as
+# depth/points in the optical frame (X right, Y down, Z forward).
+- ros_topic_name: /clock
+  gz_topic_name: /clock
+  ros_type_name: rosgraph_msgs/msg/Clock
+  gz_type_name: gz.msgs.Clock
+  direction: GZ_TO_ROS
+
+- ros_topic_name: /floating_rgbd_camera/color/image_raw
+  gz_topic_name: /floating_rgbd_camera/gz/image
+  ros_type_name: sensor_msgs/msg/Image
+  gz_type_name: gz.msgs.Image
+  direction: GZ_TO_ROS
+
+- ros_topic_name: /floating_rgbd_camera/color/camera_info
+  gz_topic_name: /floating_rgbd_camera/gz/camera_info
+  ros_type_name: sensor_msgs/msg/CameraInfo
+  gz_type_name: gz.msgs.CameraInfo
+  direction: GZ_TO_ROS
+
+- ros_topic_name: /floating_rgbd_camera/depth/image_raw
+  gz_topic_name: /floating_rgbd_camera/gz/depth_image
+  ros_type_name: sensor_msgs/msg/Image
+  gz_type_name: gz.msgs.Image
+  direction: GZ_TO_ROS
+
+- ros_topic_name: /floating_rgbd_camera/depth/camera_info
+  gz_topic_name: /floating_rgbd_camera/gz/camera_info
+  ros_type_name: sensor_msgs/msg/CameraInfo
+  gz_type_name: gz.msgs.CameraInfo
+  direction: GZ_TO_ROS
+
+- ros_topic_name: /floating_rgbd_camera/depth/points_raw
+  gz_topic_name: /floating_rgbd_camera/gz/points
+  ros_type_name: sensor_msgs/msg/PointCloud2
+  gz_type_name: gz.msgs.PointCloudPacked
+  direction: GZ_TO_ROS

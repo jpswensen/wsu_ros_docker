@@ -1,0 +1,29 @@
+# colcon output (built by students and by tests/run_all.sh), at any depth
+build/
+install/
+log/
+log_*/
+
+# Python / pytest caches and compiled files
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Test results and reports
+junit.xml
+junit*.xml
+*.xunit.xml
+test-results/
+test_results/
+htmlcov/
+.coverage
+
+# Saved image archives
+*.tar.zst
+
+# Local environment / editor state
+.env
+.env.*
+.DS_Store
+.vscode/
+.idea/

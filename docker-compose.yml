@@ -1,12 +1,12 @@
 ---
 services:
   webtop:
-    # image: lscr.io/linuxserver/webtop:latest
+    # Built locally for the host's native architecture (amd64 or arm64).
+    # Pins (base digest, apt snapshots, VS Code, ...) are ARGs at the top of the Dockerfile.
+    image: wsu-ros:jazzy
     build:
       context: .
       dockerfile: Dockerfile
-      args:
-        INSTALL_MATLAB: "false"
     container_name: webtop
     security_opt:
       - seccomp:unconfined #optional

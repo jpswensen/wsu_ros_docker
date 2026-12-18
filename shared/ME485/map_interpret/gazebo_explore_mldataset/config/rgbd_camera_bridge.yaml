@@ -1,0 +1,44 @@
+# ros_gz_bridge config for the generated RGB-D Waffle (see scripts/make_rgbd_waffle_model.py).
+# The gz topics are the topics of the `intel_realsense_r200` rgbd_camera sensor; the ROS names are the topic
+# family of the RealSense R200 Gazebo model, which the collection scripts use by default.
+#
+# Every entry is `lazy: true`: the (expensive, software-rendered) RGB-D camera renders only while something
+# subscribes to one of these topics on the ROS side (the collection scripts, RViz, rqt_image_view ...), the same
+# "camera on demand" behaviour the patched stock TurtleBot3 bridge file has (docker/patch-tb3-sim.sh).
+
+- ros_topic_name: "intel_realsense_r200_rgb/image_raw"
+  gz_topic_name: "intel_realsense_r200/image"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS
+  lazy: true
+
+- ros_topic_name: "intel_realsense_r200_rgb/camera_info"
+  gz_topic_name: "intel_realsense_r200/camera_info"
+  ros_type_name: "sensor_msgs/msg/CameraInfo"
+  gz_type_name: "gz.msgs.CameraInfo"
+  direction: GZ_TO_ROS
+  lazy: true
+
+# 32-bit float depth in meters (encoding 32FC1)
+- ros_topic_name: "intel_realsense_r200_depth/depth/image_raw"
+  gz_topic_name: "intel_realsense_r200/depth_image"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS
+  lazy: true
+
+- ros_topic_name: "intel_realsense_r200_depth/depth/camera_info"
+  gz_topic_name: "intel_realsense_r200/camera_info"
+  ros_type_name: "sensor_msgs/msg/CameraInfo"
+  gz_type_name: "gz.msgs.CameraInfo"
+  direction: GZ_TO_ROS
+  lazy: true
+
+# The (expensive) point cloud is only computed while something subscribes to it on the ROS side.
+- ros_topic_name: "intel_realsense_r200_depth/points"
+  gz_topic_name: "intel_realsense_r200/points"
+  ros_type_name: "sensor_msgs/msg/PointCloud2"
+  gz_type_name: "gz.msgs.PointCloudPacked"
+  direction: GZ_TO_ROS
+  lazy: true

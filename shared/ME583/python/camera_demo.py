@@ -9,7 +9,7 @@ import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Image
 from geometry_msgs.msg import PoseStamped, Twist, Pose
-from tf_transformations import quaternion_from_euler
+from ME583_Helpers_F25 import cc_centers, display_available, object_mask, quaternion_from_rpy
 from cv_bridge import CvBridge
 import cv2
 import numpy as np
@@ -25,12 +25,15 @@ class CameraDemo(Node):
         self.current_image = None
         self.current_pose = None
         
-        # Create the OpenCV window immediately
-        cv2.namedWindow('Floating Camera View', cv2.WINDOW_NORMAL)
-        cv2.resizeWindow('Floating Camera View', 1280, 720)
+        # Create the OpenCV window immediately, unless there is no display
+        self.show_window = display_available()
+        if self.show_window:
+            cv2.namedWindow('Floating Camera View', cv2.WINDOW_NORMAL)
+            cv2.resizeWindow('Floating Camera View', 1280, 720)
         
         self.get_logger().info('Camera demo started!')
-        self.get_logger().info('  OpenCV window created: "Floating Camera View"')
+        if self.show_window:
+            self.get_logger().info('  OpenCV window created: "Floating Camera View"')
         
         # Subscribers
         self.image_sub = self.create_subscription(
@@ -67,7 +70,7 @@ class CameraDemo(Node):
 
         # create an orientation in rpy, then convert to quaternion
         rpy = (0.0, 0.0, 0.0)  # Roll, Pitch, Yaw
-        zero_pose_orientation = quaternion_from_euler(*rpy)
+        zero_pose_orientation = quaternion_from_rpy(*rpy)
         zero_pose.orientation.x = zero_pose_orientation[0]
         zero_pose.orientation.y = zero_pose_orientation[1]
         zero_pose.orientation.z = zero_pose_orientation[2]
@@ -155,42 +158,17 @@ class CameraDemo(Node):
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         gray_blur = cv2.GaussianBlur(gray, (5, 5), 0)
         
-        # Otsu for bright-on-dark and dark-on-bright; combine
-        _, thresh_bright = cv2.threshold(gray_blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        _, thresh_dark = cv2.threshold(gray_blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-        mask = cv2.bitwise_or(thresh_bright, thresh_dark)
+        # Otsu threshold; objects are the minority polarity (bright or dark)
+        mask = object_mask(gray_blur)
         
-        # Morphological cleanup
-        kernel = np.ones((3, 3), np.uint8)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=1)
         
-        # 2) Connected components with stats
-        num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        # 2) Morphology, connected components, and area/aspect filters (cc_centers)
         
-        component_centers = []
-        # Adaptive minimum area: pick the max of a fraction of image area and an absolute pixel floor
         min_area_px = int(self.get_parameter('cc_min_area_px').value)
         min_area_frac = float(self.get_parameter('cc_min_area_frac').value)
-        min_area = max(min_area_px, int(min_area_frac * w * h))
-        max_area = int(0.25 * w * h)               # avoid giant background-like regions
         aspect_min = float(self.get_parameter('cc_aspect_min').value)
         aspect_max = float(self.get_parameter('cc_aspect_max').value)
-        for i in range(1, num_labels):  # skip background = 0
-            area = stats[i, cv2.CC_STAT_AREA]
-            if area < min_area or area > max_area:
-                continue
-            ww = stats[i, cv2.CC_STAT_WIDTH]
-            hh = stats[i, cv2.CC_STAT_HEIGHT]
-            if hh == 0:
-                continue
-            aspect = ww / float(hh)
-            if aspect < aspect_min or aspect > aspect_max:
-                # Rough circular-ish constraint
-                continue
-            # Accept centroid
-            cx, cy = centroids[i]
-            component_centers.append((float(cx), float(cy)))
+        component_centers = cc_centers(mask, min_area_px, min_area_frac, aspect_min, aspect_max)
         
         # 3) Blob detector to find circular blobs (works on grayscale)
         keypoints = self.blob_detector.detect(gray_blur)
@@ -271,7 +249,9 @@ class CameraDemo(Node):
         self.cmd_vel_pub.publish(cmd)
     
     def display_callback(self):
-        """Display the camera image with overlays."""
+        """Display the camera image with overlays. Does nothing without a display."""
+        if not self.show_window:
+            return
         if self.current_image is None:
             # Show a black placeholder image with waiting message
             placeholder = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -340,7 +320,8 @@ def main(args=None):
         pass
     finally:
         # Clean up
-        cv2.destroyAllWindows()
+        if node.show_window:
+            cv2.destroyAllWindows()
         node.destroy_node()
         rclpy.shutdown()
 

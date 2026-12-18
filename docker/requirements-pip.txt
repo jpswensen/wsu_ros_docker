@@ -1,0 +1,23 @@
+# PyPI packages that Ubuntu 24.04 (noble) and the ROS jazzy repo do not provide.
+#
+# Installed by the Dockerfile with:
+#   pip3 install --break-system-packages --no-cache-dir --no-deps \
+#       --require-hashes -r docker/requirements-pip.txt
+#
+#  * --require-hashes   every artifact must match a sha256 below (wheel or sdist).
+#  * --no-deps          all runtime dependencies (numpy, scipy, werkzeug) come from
+#                       apt so that the ROS-linked numpy 1.26 is never replaced by a
+#                       numpy 2.x wheel.
+#  * --break-system-packages  ROS 2 nodes, colcon and the desktop all run on the
+#                       system python3 (/usr/bin/python3), so the packages must be
+#                       importable there; a venv would be invisible to
+#                       `ros2 run` / `colcon build` entry points.
+#
+# To update: look up the new version on PyPI and replace BOTH hashes (wheel + sdist).
+# (hdbscan was removed: the course code uses sklearn.cluster.HDBSCAN from apt.)
+
+# Provides `from transform3d import Transform` (Rasmus Haugaard, "transform3d").
+# NOT the same project as apt's python3-transforms3d (module `transforms3d`).
+transform3d==0.0.4 \
+    --hash=sha256:727f568ee36fd43ee67c4477ba7368a4c20faab539871d278fbf4f5f0c65d89a \
+    --hash=sha256:2b7b0da34c8c745f84a9547a9357b48cc3fc9fc547b8883ad7af992a9081eba4

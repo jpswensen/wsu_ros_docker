@@ -16,7 +16,6 @@ from rclpy.node import Node
 from sensor_msgs.msg import Image
 from geometry_msgs.msg import Pose
 from cv_bridge import CvBridge
-from tf_transformations import quaternion_from_euler
 
 
 from ME583_Helpers_F25 import *
@@ -124,7 +123,7 @@ if __name__ == "__main__":
         print(f'Triangulated {pntsG.shape[1]} points at iteration {I}.')
         print(pntsG.T)
 
-        # TODO: Compute the interaction matrix at the current pose
+        # TODO: Compute the interaction matrix at the current pose (helper: Lmat)
         # TODO: Compute the feature error at the current pose
         # TODO: Compute the velocity command to move back to the goal (for now just zeros)
         Vb = np.zeros((6,1))

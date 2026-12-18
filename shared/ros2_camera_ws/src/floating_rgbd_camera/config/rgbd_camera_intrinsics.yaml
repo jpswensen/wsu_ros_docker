@@ -1,0 +1,41 @@
+# RGBD Camera intrinsics (RealSense D435-style parameters)
+# Reference: Intel RealSense D435 color camera specifications
+image_width: 640
+image_height: 480
+camera_name: floating_rgbd_camera
+camera_matrix:
+  rows: 3
+  cols: 3
+  # fx, 0, cx; 0, fy, cy; 0, 0, 1
+  # D435 typical: fx=fy~615 at 640x480
+  data: [615.0, 0.0, 320.0,
+         0.0, 615.0, 240.0,
+         0.0, 0.0, 1.0]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [0.0, 0.0, 0.0, 0.0, 0.0]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1, 0, 0,
+         0, 1, 0,
+         0, 0, 1]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [615.0, 0.0, 320.0, 0.0,
+         0.0, 615.0, 240.0, 0.0,
+         0.0, 0.0, 1.0, 0.0]
+
+# Depth camera parameters
+depth:
+  # Depth sensing range (meters) - matches RealSense D435 specs
+  min_range: 0.1
+  max_range: 10.0
+  # Depth image resolution (can differ from RGB)
+  width: 640
+  height: 480
+  # Baseline between IR emitter and depth sensor (meters)
+  baseline: 0.05

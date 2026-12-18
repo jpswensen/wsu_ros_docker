@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 import math
 import threading
@@ -24,8 +25,90 @@ from geometry_msgs.msg import PoseStamped
 from geometry_msgs.msg import Twist
 # Avoid importing cv_bridge at module import time, since it pulls cv2.
 # We'll implement a numpy-based conversion in _image_cb instead.
-from tf_transformations import quaternion_from_euler
-from transform3d import Transform
+from transform3d import Transform  # pip: transform3d==0.0.4 (pulls numpy, scipy, werkzeug)
+
+
+# ------------------------------
+# Shared utilities
+# ------------------------------
+
+def display_available() -> bool:
+    """True if an OpenCV window can be shown here.
+
+    macOS and Windows have a window server; on Linux a window needs DISPLAY (X11) or
+    WAYLAND_DISPLAY.
+    """
+    if sys.platform in ('darwin', 'win32'):
+        return True
+    return bool(os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))
+
+
+def quaternion_from_rpy(roll: float, pitch: float, yaw: float) -> np.ndarray:
+    """Quaternion [x, y, z, w] for R = Rz(yaw) @ Ry(pitch) @ Rx(roll) (fixed axes).
+
+    Same values as tf_transformations.quaternion_from_euler(roll, pitch, yaw) (axes 'sxyz').
+    """
+    return R.from_euler('xyz', [roll, pitch, yaw]).as_quat()
+
+
+def pose_to_transform(pose: Pose) -> Transform:
+    """geometry_msgs/Pose -> transform3d.Transform.
+
+    transform3d passes quat= to scipy Rotation.from_quat, which is scalar-last [x, y, z, w],
+    the same order as geometry_msgs/Quaternion.
+    """
+    p = [pose.position.x, pose.position.y, pose.position.z]
+    q = [pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w]
+    return Transform(p=p, quat=q)
+
+
+# encoding -> (channels in the buffer, index map to BGR order)
+_IMAGE_LAYOUT = {
+    'bgr8': (3, [0, 1, 2]),
+    'bgra8': (4, [0, 1, 2]),
+    'rgb8': (3, [2, 1, 0]),
+    'rgba8': (4, [2, 1, 0]),
+    'mono8': (1, [0, 0, 0]),
+}
+
+
+def image_msg_to_bgr(msg: Image) -> np.ndarray:
+    """sensor_msgs/Image -> (H, W, 3) uint8 BGR array, owned by the caller (writable, contiguous).
+
+    Supports bgr8, rgb8, bgra8, rgba8 and mono8. Rows may be padded (step > width * channels).
+    Raises ValueError for any other encoding or a truncated buffer.
+    """
+    try:
+        channels, order = _IMAGE_LAYOUT[msg.encoding]
+    except KeyError:
+        raise ValueError(f"unsupported image encoding '{msg.encoding}'; expected one of {sorted(_IMAGE_LAYOUT)}") from None
+    h, w, step = int(msg.height), int(msg.width), int(msg.step)
+    if step < w * channels:
+        raise ValueError(f'row step {step} is smaller than width*channels {w * channels}')
+    buf = np.frombuffer(msg.data, dtype=np.uint8)
+    if buf.size < h * step:
+        raise ValueError(f'Image buffer too small: got {buf.size}, expected at least {h * step}')
+    # Drop row padding, split into pixels, then select channels in BGR order.
+    # np.take returns a fresh C-contiguous array; non-leading fancy indexing would return a transposed view.
+    px = buf[:h * step].reshape((h, step))[:, :w * channels].reshape((h, w, channels))
+    return np.take(px, order, axis=2)
+
+
+def Lmat(X: np.ndarray) -> np.ndarray:
+    """Point-feature interaction matrix, (2N, 6), for N points in the camera frame.
+
+    Port of the MATLAB Lmat() from the F25 template (MATLAB retired), with 0-based indexing.
+    X is (3, N): columns [X, Y, Z] with Z > 0. Point i has normalized image coordinates
+    x = X/Z, y = Y/Z; its rows are 2i (x) and 2i+1 (y). For a camera twist
+    v = [vx, vy, vz, wx, wy, wz] in the camera frame, the feature rates are L @ v.
+    """
+    X = np.asarray(X, dtype=float)
+    x, y, Z = X[0] / X[2], X[1] / X[2], X[2]
+    n = X.shape[1]
+    L = np.zeros((2 * n, 6))
+    L[0::2] = np.column_stack([-1 / Z, np.zeros(n), x / Z, x * y, -(1 + x**2), y])
+    L[1::2] = np.column_stack([np.zeros(n), -1 / Z, y / Z, 1 + y**2, -x * y, -x])
+    return L
 
 
 # ------------------------------
@@ -68,13 +151,11 @@ class FloatingCamClient(Node):
     def _pose_cb(self, msg: PoseStamped):
         self._last_pose = msg.pose
 
-    def get_pose(self) -> Pose | None:
+    def get_pose(self) -> Transform | None:
 
         if self._last_pose is None:
             return None
-        T = np.array([self._last_pose.position.x, self._last_pose.position.y, self._last_pose.position.z])
-        q = np.array([self._last_pose.orientation.x, self._last_pose.orientation.y, self._last_pose.orientation.z, self._last_pose.orientation.w])  # wxyz
-        return Transform(p=T, quat=q)
+        return pose_to_transform(self._last_pose)
 
 
     def set_camera_velocity(self, linear=(0.0, 0.0, 0.0), angular=(0.0, 0.0, 0.0)):
@@ -96,24 +177,11 @@ class FloatingCamClient(Node):
         self.cmd_vel_pub.publish(vel_msg)
 
     def _image_cb(self, msg: Image):
-        """Convert ROS2 Image message to numpy BGR array without cv_bridge/cv2.
-        Assumes encoding 'bgr8' (as published by the floating camera)."""
+        """Store the latest frame as a BGR uint8 array (any encoding image_msg_to_bgr accepts)."""
         try:
-            import numpy as np
-            h = int(getattr(msg, 'height'))
-            w = int(getattr(msg, 'width'))
-            step = int(getattr(msg, 'step'))  # bytes per row
-            # msg.data is a bytes-like; frombuffer avoids copy
-            buf = np.frombuffer(msg.data, dtype=np.uint8)
-            # Handle potential row padding via step
-            if buf.size < h * step:
-                raise ValueError(f'Image buffer too small: got {buf.size}, expected at least {h*step}')
-            arr2d = buf[:h*step].reshape((h, step))
-            # Truncate padding to width*channels (3 for bgr8)
-            arr2d = arr2d[:, :w*3]
-            img = arr2d.reshape((h, w, 3))
+            img = image_msg_to_bgr(msg)
             with self._lock:
-                self._last_image = img.copy()
+                self._last_image = img
                 self._last_stamp = getattr(msg.header, 'stamp', None)
         except Exception as e:
             self.get_logger().error(f'Image conversion failed: {e}')
@@ -128,7 +196,7 @@ class FloatingCamClient(Node):
     def publish_pose_rpy(self, position=(0.0, 0.0, 0.0), rpy=(0.0, 0.0, 0.0)):
         pose = Pose()
         pose.position.x, pose.position.y, pose.position.z = position
-        qx, qy, qz, qw = quaternion_from_euler(*rpy)
+        qx, qy, qz, qw = quaternion_from_rpy(*rpy)
         pose.orientation.x = qx
         pose.orientation.y = qy
         pose.orientation.z = qz
@@ -148,7 +216,7 @@ class FloatingCamClient(Node):
     def publish_wait_pose_rpy(self, position=(0.0, 0.0, 0.0), rpy=(0.0, 0.0, 0.0)):
         pose = Pose()
         pose.position.x, pose.position.y, pose.position.z = position
-        qx, qy, qz, qw = quaternion_from_euler(*rpy)
+        qx, qy, qz, qw = quaternion_from_rpy(*rpy)
         pose.orientation.x = qx
         pose.orientation.y = qy
         pose.orientation.z = qz
@@ -172,15 +240,14 @@ class FloatingCamClient(Node):
             time.sleep(0.01)
 
     def wait_for_image(self, timeout=5.0):
+        """Return the first image published after this call starts (not a frame already seen)."""
+        with self._lock:
+            seen = self._last_stamp
         start = time.time()
-        last = None
         while time.time() - start < timeout:
             with self._lock:
-                img = None if self._last_image is None else self._last_image.copy()
-                stamp = self._last_stamp
-            if img is not None:
-                if stamp is None or stamp != last:
-                    return img
+                if self._last_image is not None and self._last_stamp != seen:
+                    return self._last_image.copy()
             time.sleep(0.05)
         raise TimeoutError('No fresh image within timeout')
 
@@ -197,32 +264,32 @@ def position_error(pose1, pose2):
 # Image utilities: sphere detection
 # ------------------------------
 
-def find_sphere_centers(img_bgr: np.ndarray, merge_tol_px: float = 10.0) -> np.ndarray:
-    if cv2 is None:
-        raise ImportError('cv2 not available; find_sphere_centers requires OpenCV.')
-    """Detect sphere-like blobs robustly and return centers as Nx2 array (x,y).
-    Combines dual Otsu thresholding, morphology, connected components filtering, and blob detector.
+def object_mask(gray_blur: np.ndarray) -> np.ndarray:
+    """Binary 0/255 mask of the objects in a blurred grayscale image.
+
+    One Otsu threshold t splits pixels into bright (> t) and dark (<= t). Objects are the minority,
+    so the polarity covering the smaller fraction of pixels is returned as foreground.
     """
-    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
-    gray_blur = cv2.GaussianBlur(gray, (5,5), 0)
-    # Dual Otsu
-    _, tb = cv2.threshold(gray_blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    _, td = cv2.threshold(gray_blur, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    mask = cv2.bitwise_or(tb, td)
-    # Morphology
-    k = np.ones((3,3), np.uint8)
+    t, _ = cv2.threshold(gray_blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    _, bright = cv2.threshold(gray_blur, t, 255, cv2.THRESH_BINARY)
+    _, dark = cv2.threshold(gray_blur, t, 255, cv2.THRESH_BINARY_INV)
+    return bright if cv2.countNonZero(bright) <= cv2.countNonZero(dark) else dark
+
+def cc_centers(mask: np.ndarray, min_area_px: int = 12, min_area_frac: float = 2e-5,
+               aspect_min: float = 0.3, aspect_max: float = 2.5) -> list[tuple[float, float]]:
+    """Centroids (x, y) of mask components that pass morphology, area and aspect filters.
+
+    3x3 open then close, then 8-connected components. A component is kept if its area is in
+    [max(min_area_px, min_area_frac * W * H), 0.25 * W * H] and width/height is in [aspect_min, aspect_max].
+    """
+    H, W = mask.shape[:2]
+    k = np.ones((3, 3), np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k, iterations=1)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k, iterations=1)
-
-    H, W = gray.shape
-    # Connected components filter
-    num, labels, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    comps = []
-    min_area_px = 12
-    min_area_frac = 2e-5
+    num, _, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
     min_area = max(min_area_px, int(min_area_frac * W * H))
     max_area = int(0.25 * W * H)
-    aspect_min, aspect_max = 0.3, 2.5
+    centers = []
     for i in range(1, num):
         area = stats[i, cv2.CC_STAT_AREA]
         if area < min_area or area > max_area:
@@ -235,7 +302,20 @@ def find_sphere_centers(img_bgr: np.ndarray, merge_tol_px: float = 10.0) -> np.n
         if asp < aspect_min or asp > aspect_max:
             continue
         cx, cy = cents[i]
-        comps.append((float(cx), float(cy)))
+        centers.append((float(cx), float(cy)))
+    return centers
+
+def find_sphere_centers(img_bgr: np.ndarray, merge_tol_px: float = 10.0) -> np.ndarray:
+    if cv2 is None:
+        raise ImportError('cv2 not available; find_sphere_centers requires OpenCV.')
+    """Detect sphere-like blobs robustly and return centers as Nx2 array (x,y).
+    Combines the minority-polarity Otsu mask (object_mask), connected components (cc_centers), and
+    SimpleBlobDetector (dark blobs). Blob centers within merge_tol_px of a component center are dropped.
+    """
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    gray_blur = cv2.GaussianBlur(gray, (5,5), 0)
+
+    comps = cc_centers(object_mask(gray_blur))
 
     # Blob detector
     sbd = cv2.SimpleBlobDetector_Params()
@@ -296,11 +376,16 @@ def skew3(x: np.ndarray) -> np.ndarray:
     return np.array([[0.0, -x[2], x[1]],[x[2], 0.0, -x[0]],[-x[1], x[0], 0.0]])
 
 def essential_from_RT(Rmat: np.ndarray, Tvec: np.ndarray) -> np.ndarray:
+    """E = [T]x R for X1 = R X2 + T, so x1^T E x2 = 0 (the convention motion_from_E and triangulate_points use).
+    For the x2^T E x1 = 0 convention of essential_algebraic and correspondence, pass E.T.
+    """
     return skew3(Tvec) @ Rmat
 
 def correspondence(E: np.ndarray, x1: np.ndarray, x2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Greedy matching by epipolar distance. x1,x2 are (3,N) in normalized coords.
     Returns (x1Matched, x2Matched) both (3,N2) where N2 = N of x2.
+    Epipolar convention: E must satisfy x2^T E x1 = 0 (the essential_algebraic convention).
+    For E from essential_from_RT or for motion_from_E (x1^T E x2 = 0), pass E.T.
     """
     if x1.size == 0 or x2.size == 0:
         return x1.copy(), x2.copy()
@@ -365,6 +450,10 @@ def findMatchedPointsByColor(imgG, img):
 
 # Algebraic E from matched points
 def essential_algebraic(x1Matched: np.ndarray, x2Matched: np.ndarray) -> np.ndarray:
+    """Essential matrix from M >= 8 matched normalized points (x1Matched, x2Matched are (3,M)).
+    Convention: x2^T E x1 = 0 (the convention correspondence uses). motion_from_E expects
+    x1^T E x2 = 0, so pass E.T to motion_from_E.
+    """
     M = x1Matched.shape[1]
     A = np.zeros((M, 9))
     for i in range(M):
@@ -417,21 +506,34 @@ def triangulation_cost(Xflat: np.ndarray, x1m: np.ndarray, x2m: np.ndarray, R12:
         cost += np.sum((x1m[:, i] - xp1[:, i])**2) + np.sum((x2m[:, i] - xp2[:, i])**2)
     return float(cost)
 
+def _reprojection_residuals(Xflat: np.ndarray, x1m: np.ndarray, x2m: np.ndarray, R12: np.ndarray, T12: np.ndarray) -> np.ndarray:
+    """Normalized-plane reprojection residuals; the sum of squares equals triangulation_cost."""
+    N = x1m.shape[1]
+    X1 = np.reshape(Xflat, (3, N), order='F')
+    xp1 = X1[:2] / X1[2]
+    X2 = R12.T @ (X1 - T12.reshape(3, 1))
+    xp2 = X2[:2] / X2[2]
+    return np.concatenate([(x1m[:2] - xp1).ravel(), (x2m[:2] - xp2).ravel()])
+
 def triangulate_points(x1m: np.ndarray, x2m: np.ndarray, R12: np.ndarray, T12: np.ndarray, X0: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Points in camera-1 frame X1 (3xN) and camera-2 frame X2 (3xN), for X1 = R12 @ X2 + T12.
+    Minimizes the same squared normalized reprojection error as triangulation_cost (scipy least_squares
+    on _reprojection_residuals, whose sum of squares equals triangulation_cost). X0 defaults to unit-depth
+    camera-1 rays.
+    """
     N = x1m.shape[1]
     if X0 is None:
         # initialize along the first camera rays with unit depth
         X0 = []
         for i in range(N):
-            d = x1m[:, i]
+            d = x1m[:, i].copy()
             if abs(d[-1]) < 1e-9:
                 d[-1] = 1.0
             X0.extend((d / d[-1]).tolist())
         X0 = np.array(X0)
-    bounds = []
-    for i in range(N):
-        bounds.extend([(-10,10), (-10,10), (0,50)])
-    res = opt.minimize(triangulation_cost, X0, args=(x1m, x2m, R12, T12), method='L-BFGS-B', options={'maxiter':10}, bounds=bounds)
+    lo = np.tile([-10.0, -10.0, 0.0], N)
+    hi = np.tile([10.0, 10.0, 50.0], N)
+    res = opt.least_squares(_reprojection_residuals, X0, bounds=(lo, hi), args=(x1m, x2m, R12, T12), method='trf', xtol=1e-12, ftol=1e-12, gtol=1e-12)
     X1 = np.reshape(res.x, (3, N), order='F')
     R21 = R12.T
     T21 = -R12.T @ T12
@@ -440,16 +542,17 @@ def triangulate_points(x1m: np.ndarray, x2m: np.ndarray, R12: np.ndarray, T12: n
 
 
 def triangulate_points_algebraic(x1m: np.ndarray, x2m: np.ndarray, R12: np.ndarray, T12: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Linear DLT triangulation per point in camera-1 frame.
-    x1m, x2m are normalized image coordinates (3xN) with last row ~1.
-    R12, T12 map camera-1 frame to camera-2: X2 = R12 X1 + T12.
-    Returns X1 (3xN) in camera-1 and X2 (3xN) in camera-2.
+    """Linear DLT triangulation per point, in the module convention X1 = R12 X2 + T12 (X1 in camera-1 frame).
+    x1m, x2m are normalized image coordinates (3xN) with last row 1.
+    P1 = [I | 0] and P2 = [R12^T | -R12^T T12] project X1 into both cameras (X2 = R12^T (X1 - T12)).
+    Returns X1 (3xN) from the DLT and X2 = R12^T (X1 - T12) (3xN), the same convention as triangulate_points.
     """
     N = x1m.shape[1]
     X1 = np.zeros((3, N))
     # Projection matrices in normalized coordinates
     P1 = np.hstack([np.eye(3), np.zeros((3,1))])          # [I | 0]
-    P2 = np.hstack([R12, T12.reshape(3,1)])               # [R | t]
+    R21 = R12.T
+    P2 = np.hstack([R21, (-R21 @ T12).reshape(3,1)])      # [R12^T | -R12^T T12]
     for i in range(N):
         u1, v1, w1 = x1m[:, i]
         u2, v2, w2 = x2m[:, i]
@@ -462,8 +565,6 @@ def triangulate_points_algebraic(x1m: np.ndarray, x2m: np.ndarray, R12: np.ndarr
         _, _, Vt = np.linalg.svd(A)
         Xh = Vt[-1,:]
         X1[:, i] = Xh[:3] / Xh[3]
-    R21 = R12.T
-    T21 = -R12.T @ T12
     X2 = R21 @ (X1 - T12.reshape(3,1))
     return X1, X2
 
@@ -477,23 +578,24 @@ def motion_from_E(E: np.ndarray, x1m: np.ndarray, x2m: np.ndarray) -> tuple[np.n
       R2 = U W^T V^T,  T = ±u3
 
     where W = [[0,-1,0],[1,0,0],[0,0,1]] and u3 is the third column of U.
-    The valid solution is selected by cheirality: all triangulated points must have positive
-    depth in both cameras. If none satisfy perfectly, the best-scoring candidate is returned.
+    The valid solution is selected by cheirality: the candidate with the most points in front of
+    both cameras (X1_z > 0 and X2_z > 0) wins. Ties go to the first candidate in the order listed above.
+
+    Convention: E must satisfy x1^T E x2 = 0, i.e. E = essential_from_RT(R12, T12) for X1 = R12 X2 + T12.
+    x1m, x2m are (3,N) normalized points in camera 1 and camera 2. Returns R12 and the unit T12 direction
+    in the triangulate_points convention. For E from essential_algebraic (x2^T E x1 = 0), pass E.T.
     """
     U, S, Vt = np.linalg.svd(E)
-    # Enforce proper rotations
+    # The sign of each singular-vector pair is arbitrary (LAPACK builds differ). Normalize U and Vt to
+    # proper rotations; for an essential matrix S = diag(s, s, 0), so flipping the last column of U or
+    # the last row of Vt leaves E unchanged.
     if np.linalg.det(U) < 0:
         U[:, -1] *= -1
     if np.linalg.det(Vt) < 0:
         Vt[-1, :] *= -1
     W = np.array([[0, -1, 0],[1, 0, 0],[0, 0, 1]])
-    # Two rotation candidates
     R1 = U @ W @ Vt
     R2 = U @ W.T @ Vt
-    if np.linalg.det(R1) < 0:
-        R1 = -R1
-    if np.linalg.det(R2) < 0:
-        R2 = -R2
     # Translation direction (up to scale)
     u3 = U[:, 2]
     candidates = [
@@ -503,19 +605,12 @@ def motion_from_E(E: np.ndarray, x1m: np.ndarray, x2m: np.ndarray) -> tuple[np.n
         (R2, -u3),
     ]
 
-    best = None
-    best_score = -1
+    # Unconstrained DLT, so depths are not clipped. A wrong translation sign puts every point behind
+    # both cameras, so it scores 0 and cannot tie with the correct candidate.
+    best, best_count = None, -1
     for Rc, tc in candidates:
-        try:
-            X1, X2 = triangulate_points(x1m, x2m, Rc, tc)
-            ok1 = (X1[-1, :] > 0)
-            ok2 = (X2[-1, :] > 0)
-            score = int(np.logical_and(ok1, ok2).sum())
-            if score == X1.shape[1]:
-                return Rc, tc
-            if score > best_score:
-                best_score = score
-                best = (Rc, tc)
-        except Exception:
-            continue
-    return best if best is not None else (R1, u3)
+        X1, X2 = triangulate_points_algebraic(x1m, x2m, Rc, tc)
+        count = int(np.count_nonzero((X1[2] > 0) & (X2[2] > 0)))
+        if count > best_count:
+            best, best_count = (Rc, tc), count
+    return best

@@ -1,0 +1,17 @@
+# WSU course defaults, applied to every MATE session (compiled with
+# glib-compile-schemas in the Dockerfile; sorts after ubuntu-mate's 30_* override).
+[org.mate.interface]
+gtk-theme='Yaru-MATE-dark'
+
+[org.mate.Marco.general]
+compositing-manager=false
+
+[org.mate.terminal.keybindings]
+zoom-in='<Primary>equal'
+zoom-out='<Primary>minus'
+zoom-normal='<Primary>0'
+
+# The Brisk Menu (top-left of the panel) opens on its "Favourites" page, which is empty by
+# default ("Sorry, no items found"): pin the programs the courses use.
+[com.solus-project.brisk-menu]
+favourites=['mate-terminal.desktop', 'firefox.desktop', 'com.microsoft.VSCode.desktop', 'caja-browser.desktop', 'pluma.desktop']

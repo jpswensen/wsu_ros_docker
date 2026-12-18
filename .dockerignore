@@ -1,0 +1,14 @@
+# Keep the build context small and deterministic: the image only needs
+# Dockerfile, root/, keys/ and docker/. Student work (shared/) and tests are
+# bind-mounted at run time and must never be baked into the image.
+.git
+.gitattributes
+.gitignore
+**/.DS_Store
+shared
+tests
+pytest.ini
+README.md
+LICENSE
+docker-compose.yml
+Dockerfile
